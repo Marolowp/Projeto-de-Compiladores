@@ -10,9 +10,9 @@ Bem-vindo! Este repositório contém o código-fonte desenvolvido para a discipl
 O desenvolvimento do compilador está sendo dividido em módulos correspondentes a cada fase do processo de compilação. Abaixo está o acompanhamento do progresso:
 
 - [x] **Analisador Léxico:** Lê o código-fonte (caractere a caractere) e o converte em uma sequência de *tokens* válidos para a linguagem. *(Ver pasta `Analisador Lexico`)*
-- [ ] **Analisador Sintático:** Recebe os tokens e verifica se eles formam expressões válidas de acordo com a gramática da linguagem (gerando a Árvore de Sintaxe Abstrata - AST).
-- [ ] **Analisador Semântico:** Verifica a consistência semântica do código, como checagem de tipos, escopo de variáveis e declarações prévias.
-- [ ] **Geração de Código Intermediário / Final:** Tradução do código validado e otimizado para a linguagem alvo ou código de máquina.
+- [x] **Analisador Sintático:** Recebe os tokens e verifica se eles formam expressões válidas de acordo com a gramática da linguagem (gerando a Árvore de Sintaxe Abstrata - AST).
+- [x] **Analisador Semântico:** Verifica a consistência semântica do código, como checagem de tipos, escopo de variáveis e declarações prévias.
+- [x] **Geração de Código Intermediário / Final:** Tradução do código validado e otimizado para a linguagem alvo ou código de máquina.
 
 ## 🚀 Como executar
 
