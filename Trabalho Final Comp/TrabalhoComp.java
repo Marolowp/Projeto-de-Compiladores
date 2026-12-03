@@ -12,11 +12,11 @@ public class TrabalhoComp implements TrabalhoCompConstants {
       return;
     }
 
-    // Sempre valida (lexica + sintatica) e constroi a AST
-    Programa ast;
+    // Sempre valida (lexica + sintatica) e constroi a ASA
+    Programa ASA;
     TrabalhoComp parser = new TrabalhoComp(new FileInputStream(args[0]));
     try {
-      ast = parser.Lugosi();
+      ASA = parser.Lugosi();
     } catch (ParseException e) {
       System.err.println("Erro sintatico: " + e.getMessage());
       return;   // programa invalido: nao gera codigo nem imprime tokens
@@ -25,10 +25,10 @@ public class TrabalhoComp implements TrabalhoCompConstants {
       return;   // programa invalido: nao gera codigo nem imprime tokens
     }
 
-    // Programa valido: percorre a AST e gera o codigo Lua (<arquivo>.lua)
+    // Programa valido: percorre a ASA e gera o codigo Lua (<arquivo>.lua)
     String saida = args[0].replaceFirst("\\.[^./\\\\]*$", "") + ".lua";
     StringBuilder sb = new StringBuilder();
-    ast.gerar(sb);
+    ASA.gerar(sb);
     Files.write(Paths.get(saida), sb.toString().getBytes("UTF-8"));
     System.out.println("Codigo Lua gerado em: " + saida);
 
@@ -42,7 +42,7 @@ public class TrabalhoComp implements TrabalhoCompConstants {
     }
   }
 
-  // ==== AST + GERADOR LUA: INICIO ====
+  // ==== ASA + GERADOR LUA: INICIO ====
 
   static final Set<String> PALAVRAS_LUA = new HashSet<String>(Arrays.asList(
     "and", "break", "do", "else", "elseif", "end", "false", "for", "function",
@@ -259,7 +259,7 @@ public class TrabalhoComp implements TrabalhoCompConstants {
     String lua() { return v ? "true" : "false"; }
   }
 
-/* Analisador sintatico com acoes semanticas que constroem a AST
+/* Analisador sintatico com acoes semanticas que constroem a ASA
  * LUGOSI -> MAIN FUNC?
  * FUNC era recursiva a esquerda: FUNC -> FUNC "function" ... | "function" ...
  * Vira: ( "function" ... )+   (aqui usado como (...)* por causa do "?")
@@ -286,7 +286,7 @@ p.funcs.add(f);
     throw new Error("Missing return statement in function");
 }
 
-/* MAIN -> "main" "{" VARDECL SEQCOMANDOS "}"  (cria o no raiz da AST, ainda sem funcoes) */
+/* MAIN -> "main" "{" VARDECL SEQCOMANDOS "}"  (cria o no raiz da ASA, ainda sem funcoes) */
   final public Programa Main() throws ParseException {List<Decl> vars;
   List<Cmd> cmds;
     jj_consume_token(MAIN);
@@ -891,6 +891,6 @@ l.add(new Decl(tipo, t.image));
   final public void disable_tracing() {
   }
 
-  // ==== AST + GERADOR LUA: FIM ====
+  // ==== ASA + GERADOR LUA: FIM ====
 
 }
