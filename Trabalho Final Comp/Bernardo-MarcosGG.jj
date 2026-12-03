@@ -1,0 +1,503 @@
+options {
+  STATIC = false;
+}
+
+PARSER_BEGIN(TrabalhoComp)
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+
+public class TrabalhoComp {
+
+  public static void main(String args[]) throws IOException {
+    if (args.length < 1) {
+      System.err.println("Uso: java TrabalhoComp <arquivo.lugosi> [-tokens]");
+      return;
+    }
+
+    // Sempre valida (lexica + sintatica) e constroi a ASA
+    Programa ASA;
+    TrabalhoComp parser = new TrabalhoComp(new FileInputStream(args[0]));
+    try {
+      ASA = parser.Lugosi();
+    } catch (ParseException e) {
+      System.err.println("Erro sintatico: " + e.getMessage());
+      return;   // programa invalido: nao gera codigo nem imprime tokens
+    } catch (TokenMgrError e) {
+      System.err.println("Erro lexico: " + e.getMessage());
+      return;   // programa invalido: nao gera codigo nem imprime tokens
+    }
+
+    // Programa valido: percorre a ASA e gera o codigo Lua (<arquivo>.lua)
+    String saida = args[0].replaceFirst("\\.[^./\\\\]*$", "") + ".lua";
+    StringBuilder sb = new StringBuilder();
+    ASA.gerar(sb);
+    Files.write(Paths.get(saida), sb.toString().getBytes("UTF-8"));
+    System.out.println("Codigo Lua gerado em: " + saida);
+
+    // [-tokens] lista os tokens
+    if (args.length > 1 && args[1].equals("-tokens")) {
+      SimpleCharStream cs = new SimpleCharStream(new FileInputStream(args[0]));
+      TrabalhoCompTokenManager tm = new TrabalhoCompTokenManager(cs);
+      for (Token t = tm.getNextToken(); t.kind != EOF; t = tm.getNextToken()) {
+        System.out.println(t.image + "  ->  " + tokenImage[t.kind]);
+      }
+    }
+  }
+
+  // ==== ASA + GERADOR LUA: INICIO ====
+
+  static final Set<String> PALAVRAS_LUA = new HashSet<String>(Arrays.asList(
+    "and", "break", "do", "else", "elseif", "end", "false", "for", "function",
+    "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return",
+    "then", "true", "until", "while"));
+
+  /* Um identificador Lugosi que seja palavra reservada de Lua recebe "_" no fim.
+   * Isso nunca colide com outro id Lugosi, pois "_" so pode ser seguido de letra/digito. */
+  static String nome(String id) {
+    return PALAVRAS_LUA.contains(id) ? id + "_" : id;
+  }
+
+  static String ind(int n) {
+    StringBuilder s = new StringBuilder();
+    for (int i = 0; i < n; i++) s.append("  ");
+    return s.toString();
+  }
+
+  static void bloco(List<Cmd> cmds, StringBuilder sb, int n) {
+    for (Cmd c : cmds) c.gerar(sb, n);
+  }
+
+  static String juntar(List<Expr> es) {
+    StringBuilder s = new StringBuilder();
+    for (int i = 0; i < es.size(); i++) {
+      if (i > 0) s.append(", ");
+      s.append(es.get(i).lua());
+    }
+    return s.toString();
+  }
+
+  /* LUGOSI -> MAIN FUNC* */
+  static class Programa {
+    List<Decl> varsMain;
+    List<Cmd> cmdsMain;
+    List<Funcao> funcs;
+
+    Programa(List<Decl> v, List<Cmd> c, List<Funcao> f) {
+      varsMain = v; cmdsMain = c; funcs = f;
+    }
+
+    void gerar(StringBuilder sb) {
+      sb.append("-- Codigo gerado pelo compilador Lugosi -> Lua\n\n");
+      // declaracao antecipada: permite recursao mutua e chamadas a funcoes
+      // definidas depois (em Lugosi a main vem antes das funcoes)
+      if (!funcs.isEmpty()) {
+        sb.append("local ");
+        for (int i = 0; i < funcs.size(); i++) {
+          if (i > 0) sb.append(", ");
+          sb.append(nome(funcs.get(i).id));
+        }
+        sb.append("\n\n");
+      }
+      for (Funcao f : funcs) f.gerar(sb);
+      sb.append("local function main()\n");
+      for (Decl d : varsMain) d.gerar(sb, 1);
+      bloco(cmdsMain, sb, 1);
+      sb.append("end\n\nmain()\n");
+    }
+  }
+
+  /* "function" TIPO id "(" LISTAARG? ")" "{" VARDECL SEQCOMANDOS "}" */
+  static class Funcao {
+    String tipo, id;
+    List<Decl> params, vars;
+    List<Cmd> cmds;
+
+    Funcao(String t, String i, List<Decl> p, List<Decl> v, List<Cmd> c) {
+      tipo = t; id = i; params = p; vars = v; cmds = c;
+    }
+
+    void gerar(StringBuilder sb) {
+      sb.append("function ").append(nome(id)).append("(");
+      for (int i = 0; i < params.size(); i++) {
+        if (i > 0) sb.append(", ");
+        sb.append(nome(params.get(i).id));
+      }
+      sb.append(")\n");
+      for (Decl d : vars) d.gerar(sb, 1);
+      bloco(cmds, sb, 1);
+      sb.append("end\n\n");
+    }
+  }
+
+  /* "var" TIPO id ";"  (tambem usado para parametros) */
+  static class Decl {
+    String tipo, id;
+
+    Decl(String t, String i) { tipo = t; id = i; }
+
+    // valor inicial: int -> 0, bool -> false
+    void gerar(StringBuilder sb, int n) {
+      sb.append(ind(n)).append("local ").append(nome(id)).append(" = ")
+        .append(tipo.equals("int") ? "0" : "false").append("\n");
+    }
+  }
+
+  /* ---------- comandos ---------- */
+
+  static abstract class Cmd {
+    abstract void gerar(StringBuilder sb, int n);
+  }
+
+  /* id ":=" EXP ";" */
+  static class CmdAtrib extends Cmd {
+    String id; Expr e;
+    CmdAtrib(String i, Expr e) { id = i; this.e = e; }
+    void gerar(StringBuilder sb, int n) {
+      sb.append(ind(n)).append(nome(id)).append(" = ").append(e.lua()).append("\n");
+    }
+  }
+
+  /* id "(" LISTAEXP? ")" ";" */
+  static class CmdChamada extends Cmd {
+    String id; List<Expr> args;
+    CmdChamada(String i, List<Expr> a) { id = i; args = a; }
+    void gerar(StringBuilder sb, int n) {
+      sb.append(ind(n)).append(nome(id)).append("(").append(juntar(args)).append(")\n");
+    }
+  }
+
+  /* "if" "(" EXP ")" "{" SEQCOMANDOS "}" ";" */
+  static class CmdIf extends Cmd {
+    Expr cond; List<Cmd> corpo;
+    CmdIf(Expr c, List<Cmd> b) { cond = c; corpo = b; }
+    void gerar(StringBuilder sb, int n) {
+      sb.append(ind(n)).append("if ").append(cond.lua()).append(" then\n");
+      bloco(corpo, sb, n + 1);
+      sb.append(ind(n)).append("end\n");
+    }
+  }
+
+  /* "while" "(" EXP ")" "do" "{" SEQCOMANDOS "}" ";" */
+  static class CmdWhile extends Cmd {
+    Expr cond; List<Cmd> corpo;
+    CmdWhile(Expr c, List<Cmd> b) { cond = c; corpo = b; }
+    void gerar(StringBuilder sb, int n) {
+      sb.append(ind(n)).append("while ").append(cond.lua()).append(" do\n");
+      bloco(corpo, sb, n + 1);
+      sb.append(ind(n)).append("end\n");
+    }
+  }
+
+  /* "do" "{" SEQCOMANDOS "}" "while" "(" EXP ")" ";"
+   * Lua so tem repeat-until (sai quando a condicao e verdadeira), entao nega-se a condicao. */
+  static class CmdDoWhile extends Cmd {
+    Expr cond; List<Cmd> corpo;
+    CmdDoWhile(Expr c, List<Cmd> b) { cond = c; corpo = b; }
+    void gerar(StringBuilder sb, int n) {
+      sb.append(ind(n)).append("repeat\n");
+      bloco(corpo, sb, n + 1);
+      sb.append(ind(n)).append("until not ").append(cond.lua()).append("\n");
+    }
+  }
+
+  /* "return" EXP ";"
+   * Em Lua o return precisa ser o ultimo comando do bloco; Lugosi permite comandos
+   * depois dele. Por isso o return e emitido dentro de "do ... end". */
+  static class CmdReturn extends Cmd {
+    Expr e;
+    CmdReturn(Expr e) { this.e = e; }
+    void gerar(StringBuilder sb, int n) {
+      sb.append(ind(n)).append("do return ").append(e.lua()).append(" end\n");
+    }
+  }
+
+  /* "print" "(" EXP ")" ";" */
+  static class CmdPrint extends Cmd {
+    Expr e;
+    CmdPrint(Expr e) { this.e = e; }
+    void gerar(StringBuilder sb, int n) {
+      sb.append(ind(n)).append("print(").append(e.lua()).append(")\n");
+    }
+  }
+
+  /* ---------- expressoes ---------- */
+
+  static abstract class Expr {
+    abstract String lua();
+  }
+
+  /* "(" EXP OP EXP ")"  -- sempre parentesada, entao nao ha problema de precedencia */
+  static class ExprBin extends Expr {
+    Expr esq, dir; String op;
+    ExprBin(Expr a, String o, Expr b) { esq = a; op = o; dir = b; }
+    String lua() { return "(" + esq.lua() + " " + op + " " + dir.lua() + ")"; }
+  }
+
+  /* id */
+  static class ExprId extends Expr {
+    String id;
+    ExprId(String i) { id = i; }
+    String lua() { return nome(id); }
+  }
+
+  /* id "(" LISTAEXP? ")" */
+  static class ExprChamada extends Expr {
+    String id; List<Expr> args;
+    ExprChamada(String i, List<Expr> a) { id = i; args = a; }
+    String lua() { return nome(id) + "(" + juntar(args) + ")"; }
+  }
+
+  /* numliteral: a sintaxe (digitos, fracao, E expoente) tambem e valida em Lua */
+  static class ExprNum extends Expr {
+    String img;
+    ExprNum(String s) { img = s; }
+    String lua() { return img; }
+  }
+
+  /* "true" | "false" */
+  static class ExprBool extends Expr {
+    boolean v;
+    ExprBool(boolean b) { v = b; }
+    String lua() { return v ? "true" : "false"; }
+  }
+
+  // ==== ASA + GERADOR LUA: FIM ====
+
+}
+
+PARSER_END(TrabalhoComp)
+
+SKIP :
+{
+  " "
+| "\t"
+| "\n"
+| "\r"
+}
+
+/* palavras reservadas */
+TOKEN :
+{
+  <MAIN: "main">
+| <VAR: "var">
+| <INT: "int">
+| <BOOL: "bool">
+| <IF: "if">
+| <WHILE: "while">
+| <DO: "do">
+| <RETURN: "return">
+| <PRINT: "print">
+| <FUNCTION: "function">
+| <TRUE: "true">
+| <FALSE: "false">
+}
+
+/* simbolos */
+TOKEN :
+{
+  <ACHAVES: "{">
+| <FCHAVES: "}">
+| <APARENTESES: "(">
+| <FPARENTESES: ")">
+| <PTVIRGULA: ";">
+| <VIRGULA: ",">
+| <ATRIBUICAO: ":=">
+}
+
+/* operadores */
+TOKEN :
+{
+  <SOMA: "+">
+| <SUB: "-">
+| <MULT: "*">
+| <DIV: "/">
+| <AND: "&&">
+| <OR: "||">
+| <MENOR: "<">
+| <MAIOR: ">">
+| <IGUAL: "==">
+}
+
+/* identificadores e numeros */
+TOKEN :
+{
+  <NUM: <DIGITOS> (<FRACAO>)? (<EXPOENTE>)?>
+| <ID: <LETRA> (<LETRAOUDIGITO>)* (<FINALSUBLINHADO>)*>
+| <#LETRA: ["a"-"z","A"-"Z"]>
+| <#DIGITO: ["0"-"9"]>
+| <#DIGITOS: (<DIGITO>)+>
+| <#LETRAOUDIGITO: <LETRA> | <DIGITO>>
+| <#FRACAO: "." <DIGITOS>>
+| <#EXPOENTE: "E" (["+","-"])? <DIGITOS>>
+| <#FINALSUBLINHADO: "_" (<LETRAOUDIGITO>)+>
+}
+
+/* Analisador sintatico com acoes semanticas que constroem a ASA
+ * LUGOSI -> MAIN FUNC?
+ * FUNC era recursiva a esquerda: FUNC -> FUNC "function" ... | "function" ...
+ * Vira: ( "function" ... )+   (aqui usado como (...)* por causa do "?")
+ */
+Programa Lugosi() :
+{
+  Programa p;
+  Funcao f;
+}
+{
+  p=Main() ( f=Func() { p.funcs.add(f); } )* <EOF>
+  { return p; }
+}
+
+/* MAIN -> "main" "{" VARDECL SEQCOMANDOS "}"  (cria o no raiz da ASA, ainda sem funcoes) */
+Programa Main() :
+{
+  List<Decl> vars;
+  List<Cmd> cmds;
+}
+{
+  <MAIN> <ACHAVES> vars=VarDecl() cmds=SeqComandos() <FCHAVES>
+  { return new Programa(vars, cmds, new ArrayList<Funcao>()); }
+}
+
+/* VARDECL -> VARDECL "var" TIPO id ";" | vazio   (recursao a esquerda -> iteracao) */
+List<Decl> VarDecl() :
+{
+  Token t;
+  String tipo;
+  List<Decl> l = new ArrayList<Decl>();
+}
+{
+  ( <VAR> tipo=Tipo() t=<ID> <PTVIRGULA> { l.add(new Decl(tipo, t.image)); } )*
+  { return l; }
+}
+
+/* TIPO -> "int" | "bool" */
+String Tipo() :
+{}
+{
+  <INT> { return "int"; }
+| <BOOL> { return "bool"; }
+}
+
+/* SEQCOMANDOS -> SEQCOMANDOS COMANDO | vazio   (recursao a esquerda -> iteracao) */
+List<Cmd> SeqComandos() :
+{
+  Cmd c;
+  List<Cmd> l = new ArrayList<Cmd>();
+}
+{
+  ( c=Comando() { l.add(c); } )*
+  { return l; }
+}
+
+/* COMANDO: as duas alternativas iniciadas por id foram fatoradas */
+Cmd Comando() :
+{
+  Token t;
+  Cmd r = null;
+  Expr e;
+  List<Cmd> corpo;
+  List<Expr> args = new ArrayList<Expr>();
+}
+{
+  t=<ID>
+  ( <ATRIBUICAO> e=Exp() { r = new CmdAtrib(t.image, e); }
+  | <APARENTESES> ( args=ListaExp() )? <FPARENTESES> { r = new CmdChamada(t.image, args); }
+  )
+  <PTVIRGULA>
+  { return r; }
+| <IF> <APARENTESES> e=Exp() <FPARENTESES> <ACHAVES> corpo=SeqComandos() <FCHAVES> <PTVIRGULA>
+  { return new CmdIf(e, corpo); }
+| <WHILE> <APARENTESES> e=Exp() <FPARENTESES> <DO> <ACHAVES> corpo=SeqComandos() <FCHAVES> <PTVIRGULA>
+  { return new CmdWhile(e, corpo); }
+| <DO> <ACHAVES> corpo=SeqComandos() <FCHAVES> <WHILE> <APARENTESES> e=Exp() <FPARENTESES> <PTVIRGULA>
+  { return new CmdDoWhile(e, corpo); }
+| <RETURN> e=Exp() <PTVIRGULA>
+  { return new CmdReturn(e); }
+| <PRINT> <APARENTESES> e=Exp() <FPARENTESES> <PTVIRGULA>
+  { return new CmdPrint(e); }
+}
+
+/* EXP -> "(" EXP OP EXP ")" | FATOR */
+Expr Exp() :
+{
+  Expr a, b;
+  String o;
+}
+{
+  <APARENTESES> a=Exp() o=Op() b=Exp() <FPARENTESES>
+  { return new ExprBin(a, o, b); }
+| a=Fator()
+  { return a; }
+}
+
+/* FATOR: as duas alternativas iniciadas por id foram fatoradas */
+Expr Fator() :
+{
+  Token t;
+  List<Expr> args = new ArrayList<Expr>();
+  boolean chamada = false;
+}
+{
+  t=<ID> ( <APARENTESES> ( args=ListaExp() )? <FPARENTESES> { chamada = true; } )?
+  { return chamada ? (Expr) new ExprChamada(t.image, args) : (Expr) new ExprId(t.image); }
+| t=<NUM>   { return new ExprNum(t.image); }
+| <TRUE>    { return new ExprBool(true); }
+| <FALSE>   { return new ExprBool(false); }
+}
+
+/* OP -> "+" | "-" | "*" | "/" | "&&" | "||" | "<" | ">" | "=="
+ * devolve o operador equivalente em Lua.
+ * "/" vira "//" (divisao inteira): o unico tipo numerico declaravel e int. */
+String Op() :
+{}
+{
+  <SOMA>  { return "+"; }
+| <SUB>   { return "-"; }
+| <MULT>  { return "*"; }
+| <DIV>   { return "//"; }
+| <AND>   { return "and"; }
+| <OR>    { return "or"; }
+| <MENOR> { return "<"; }
+| <MAIOR> { return ">"; }
+| <IGUAL> { return "=="; }
+}
+
+/* LISTAEXP -> EXP | LISTAEXP "," EXP */
+List<Expr> ListaExp() :
+{
+  Expr e;
+  List<Expr> l = new ArrayList<Expr>();
+}
+{
+  e=Exp() { l.add(e); } ( <VIRGULA> e=Exp() { l.add(e); } )*
+  { return l; }
+}
+
+/* FUNC -> FUNC "function" ... | "function" ...  (uma funcao por chamada; o laco fica em Lugosi) */
+Funcao Func() :
+{
+  String tipo;
+  Token t;
+  List<Decl> params = new ArrayList<Decl>();
+  List<Decl> vars;
+  List<Cmd> cmds;
+}
+{
+  <FUNCTION> tipo=Tipo() t=<ID> <APARENTESES> ( params=ListaArg() )? <FPARENTESES>
+  <ACHAVES> vars=VarDecl() cmds=SeqComandos() <FCHAVES>
+  { return new Funcao(tipo, t.image, params, vars, cmds); }
+}
+
+/* LISTAARG -> TIPO id | LISTAARG "," TIPO id */
+List<Decl> ListaArg() :
+{
+  String tipo;
+  Token t;
+  List<Decl> l = new ArrayList<Decl>();
+}
+{
+  tipo=Tipo() t=<ID> { l.add(new Decl(tipo, t.image)); }
+  ( <VIRGULA> tipo=Tipo() t=<ID> { l.add(new Decl(tipo, t.image)); } )*
+  { return l; }
+}

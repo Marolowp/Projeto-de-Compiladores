@@ -1,0 +1,78 @@
+main {
+  var int i;
+  var int soma;
+  var bool ok;
+  var int soma_total;
+
+  i := 1;
+  soma := 0;
+  while ((i < 11)) do {
+    soma := (soma + i);
+    i := (i + 1);
+  };
+  print(soma);
+
+  print(fatorial(5));
+  print(fib(10));
+
+  ok := ehPar(soma);
+  print(ok);
+  if ((ok == false)) {
+    print(1);
+  };
+
+  i := 0;
+  do {
+    i := (i + 1);
+    imprimeQuadrado(i);
+  } while ((i < 3));
+
+  soma_total := (soma + mdc(48, 18));
+  print(soma_total);
+
+  if (((soma > 50) && (soma < 100))) {
+    print(100);
+  };
+  if (((soma < 0) || (soma == 55))) {
+    print(200);
+  };
+
+  print((2.5E2 + 1.5));
+  print(((7 / 2) * (10 - 4)));
+}
+
+function int fatorial(int n) {
+  var int r;
+  r := 1;
+  while ((n > 1)) do {
+    r := (r * n);
+    n := (n - 1);
+  };
+  return r;
+}
+
+function int fib(int n) {
+  if ((n < 2)) {
+    return n;
+  };
+  return (fib((n - 1)) + fib((n - 2)));
+}
+
+function bool ehPar(int n) {
+  return (((n / 2) * 2) == n);
+}
+
+function int mdc(int a, int b) {
+  var int t;
+  while ((b > 0)) do {
+    t := (a - ((a / b) * b));
+    a := b;
+    b := t;
+  };
+  return a;
+}
+
+function int imprimeQuadrado(int x) {
+  print((x * x));
+  return 0;
+}
